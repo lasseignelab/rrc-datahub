@@ -15,10 +15,37 @@ STALE_AFTER_MIN="${STALE_AFTER_MIN:-10}"      # only consider a slot stale after
 POLL_BASE="${POLL_BASE:-20}"                  # poll interval = POLL_BASE + random(POLL_JITTER)
 POLL_JITTER="${POLL_JITTER:-20}"
 POLLS_PER_RECLAIM="${POLLS_PER_RECLAIM:-4}"   # stale check only every Nth poll (limits squeue load)
+META_RETRIES="${META_RETRIES:-3}"             # attempts per dataset for the metadata fetch
+META_RETRY_SLEEP_BASE="${META_RETRY_SLEEP_BASE:-60}"   # sleep before retry n = n * this
+LOOKUP_TRIES="${LOOKUP_TRIES:-5}"                 # retries if cap_array_value returns nothing
+LOOKUP_SLEEP_MAX="${LOOKUP_SLEEP_MAX:-10}"         # random 1..N s between lookup retries
 LOCKROOT="${CAP_DATA_PATH}/raw-data/.geo_locks"
 
 echo "Creating output directory ..."
-DATASET=$(cap_array_value "$CAP_PROJECT_PATH/doc/geo_datasets.csv")
+CSV="${CAP_PROJECT_PATH}/doc/geo_datasets.csv"
+if [[ ! -f "${CSV}" ]]; then
+	echo "ERROR: ${CSV} not found" >&2
+	exit 1
+fi
+# Array index past the end of the CSV (array range larger than the dataset list): harmless, skip.
+N_ROWS=$(awk 'END { print NR }' "${CSV}")
+if ((SLURM_ARRAY_TASK_ID >= N_ROWS)); then
+	echo "WARNING: array index ${SLURM_ARRAY_TASK_ID} is beyond the ${N_ROWS} row(s) in ${CSV} (--array larger than the dataset list?). Nothing to do."
+	exit 0
+fi
+
+# Index is inside the file, so an empty name is a real problem: retry, then fail loudly.
+DATASET=""
+for ((try = 1; try <= LOOKUP_TRIES; try++)); do
+	DATASET=$(cap_array_value "${CSV}")
+	[[ -n "${DATASET}" ]] && break
+	echo "WARNING: cap_array_value returned nothing for array index ${SLURM_ARRAY_TASK_ID} (try ${try}/${LOOKUP_TRIES}) on $(hostname)" >&2
+	sleep $((1 + RANDOM % LOOKUP_SLEEP_MAX))
+done
+if [[ -z "${DATASET}" ]]; then
+	echo "ERROR: no dataset for array index ${SLURM_ARRAY_TASK_ID} after ${LOOKUP_TRIES} tries; not running anything for this task." >&2
+	exit 1
+fi
 OUTDIR="${CAP_DATA_PATH}/raw-data/${DATASET}"
 mkdir -p "${OUTDIR}" "${LOCKROOT}"
 echo -e "\tFastq files for ${DATASET} will be saved to ${OUTDIR}"
@@ -123,32 +150,38 @@ else
 	cap_container "acrumley/rrc-datahub:0.1.0"
 	release_slot
 
-	echo "Waiting for a metadata slot at $(date) ..."
-	acquire_slot metadata "${META_SLOTS}"
-	echo "Got ${HELD_SLOT} at $(date). Fetching metadata for ${DATASET} ..."
+	attempt=1
+	while true; do
+		echo "Waiting for a metadata slot (attempt ${attempt}/${META_RETRIES}) at $(date) ..."
+		acquire_slot metadata "${META_SLOTS}"
+		echo "Got ${HELD_SLOT} at $(date). Fetching metadata for ${DATASET} ..."
 
-	singularity exec --cleanenv \
-		--containall \
-		-B "${CAP_PROJECT_PATH}" \
-		--pwd "${CAP_PROJECT_PATH}" \
-		"${CAP_CONTAINER_PATH}"/rrc-datahub_0.1.0.sif \
-		Rscript --vanilla "${CAP_PROJECT_PATH}"/src/01_geo_download.R \
-		"${DATASET}" \
-		"${OUTDIR}"
-	meta_status=$?
+		singularity exec --cleanenv \
+			--containall \
+			-B "${CAP_PROJECT_PATH}" \
+			--pwd "${CAP_PROJECT_PATH}" \
+			"${CAP_CONTAINER_PATH}"/rrc-datahub_0.1.0.sif \
+			Rscript --vanilla "${CAP_PROJECT_PATH}"/src/01_geo_download.R \
+			"${DATASET}" \
+			"${OUTDIR}"
+		meta_status=$?
 
-	[[ ${META_COOLDOWN} -gt 0 ]] && sleep "${META_COOLDOWN}"
-	release_slot   # free the slot before downloading
+		[[ ${META_COOLDOWN} -gt 0 ]] && sleep "${META_COOLDOWN}"
+		release_slot   # free the slot before retrying or downloading
 
-	if [[ ${meta_status} -ne 0 ]]; then
-		echo "ERROR: metadata fetch failed for ${DATASET}" >&2
-		exit 1
-	fi
-	if ! metadata_ok "${META_FILE}"; then
-		echo "ERROR: ${META_FILE} has no fastq_ftp/fastq_md5 in columns 2-3 (ENA lookup probably failed). Removing it." >&2
+		if [[ ${meta_status} -eq 0 ]] && metadata_ok "${META_FILE}"; then
+			break
+		fi
+
+		echo "WARNING: metadata fetch for ${DATASET} failed on attempt ${attempt}/${META_RETRIES} (R exit ${meta_status}, or no fastq_ftp/fastq_md5 in columns 2-3: ENA/NCBI error?)" >&2
 		rm -f "${META_FILE}" "${OUTDIR}/${DATASET}_urls_and_md5s.tsv"
-		exit 1
-	fi
+		if [[ ${attempt} -ge ${META_RETRIES} ]]; then
+			echo "ERROR: metadata fetch failed for ${DATASET} after ${META_RETRIES} attempts" >&2
+			exit 1
+		fi
+		attempt=$((attempt + 1))
+		sleep $((attempt * META_RETRY_SLEEP_BASE))
+	done
 fi
 
 # Runs with no ENA match get an empty fastq_ftp and would be skipped silently below.
