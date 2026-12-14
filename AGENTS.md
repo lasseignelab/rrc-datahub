@@ -8,7 +8,7 @@ have to rediscover it. Add the entry in the same commit as the change.
 
 ## What this repo is
 
-Research data pipeline for the Lasseigne Lab (UAB). Downloads GEO RNA-seq data, aligns with nf-core/rnaseq on Cheaha HPC, and compiles QC metadata. Languages: Bash, R, Python. Managed by `cap` (project scaffolding and pipeline runner).
+Research data pipeline for the Lasseigne Lab (UAB). Downloads GEO RNA-seq data, aligns bulk datasets with nf-core/rnaseq and single-cell datasets with Cell Ranger on Cheaha HPC, and compiles QC metadata. Languages: Bash, R, Python. Managed by `cap` (project scaffolding and pipeline runner).
 
 ## Pipeline execution
 
@@ -31,7 +31,7 @@ See `README.md` for the exact step-by-step sequence. Steps 3a/3b (conda env + sa
 | `config/pipeline.sh`     | Project name and random seed for `cap`                          |
 | `config/cheaha.config`   | Nextflow SLURM config for Cheaha HPC                            |
 | `config/nextflow.config` | nf-core/rnaseq params (gencode=true)                            |
-| `.caprc`                 | Sets `NFCORE_RNASEQ_VERSION` (currently 3.25.0)                 |
+| `.caprc`                 | Sets `NFCORE_RNASEQ_VERSION` (3.25.0) and `CELLRANGER_VERSION` (10.1.0) |
 | `doc/geo_datasets.csv`   | Input dataset list consumed by step 01                          |
 | `verifications/`         | Verification scripts + `.out` baselines for `cap verify`        |
 | `data/`                  | Gitignored raw data (downloaded by step 01)                     |
@@ -60,3 +60,6 @@ MegaLinter runs on every push in CI, covering Python, R, Bash, Perl, and Markdow
 - Singularity containers are stored in `bin/container/` (gitignored `.sif` files). Build with `cap_container`.
 - The `data/` directory is gitignored except for `data/README`.
 - `src/03_fastq_dir_to_samplesheet.py` is gitignored (generated file).
+- Datasets are not labelled bulk or single-cell by hand. Step 03 classifies each one from its reads (first 16 bp matched against the 10x barcode lists that step 02 extracts) and writes `data/raw-data/<ID>/<ID>_data_type.txt` (`bulk`, `sc`, `multiome`, `no_fastq`). Steps 04 and 05 read it and skip types they do not process. SRA's `librarysource` is unreliable (some 10x datasets are labelled plain `TRANSCRIPTOMIC`), so it is only used as a cross-check, and read length cannot be used either (10x read 1 is often 100–150 bp).
+- Every array script runs over all rows of `doc/geo_datasets.csv` (`--array=0-<rows-1>`); do not rely on row order to select data types.
+- Step 01 downloads RNA-Seq runs only (`librarystrategy`), so ATAC runs of multiome or paired snATAC studies are not fetched.

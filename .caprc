@@ -1,3 +1,5 @@
 #!/bin/bash
 
 export NFCORE_RNASEQ_VERSION="3.25.0"
+# Cell Ranger runs from docker.io/etycksen/cellranger:<CELLRANGER_VERSION>.
+export CELLRANGER_VERSION="10.1.0"

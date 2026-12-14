@@ -29,10 +29,12 @@ fi
 if [[ -f "${OUTDIR}/${DATASET}_urls_and_md5s.tsv" ]]; then
 	echo "File ${OUTDIR}/${DATASET}_urls_and_md5s.tsv already exists"
 else
-	echo "Extracting URLs and MD5 checksums..."
-	awk -F '\t' '{
-      if (NR > 1) print $2 "\t" $3
-    }' "${OUTDIR}/${DATASET}_metadata.tsv" >"${OUTDIR}/${DATASET}_urls_and_md5s.tsv"
+	echo "Extracting URLs and MD5 checksums for RNA-Seq runs (other assays, e.g. ATAC-seq, are skipped) ..."
+	awk -F '\t' 'NR == 1 {
+      for (i = 1; i <= NF; i++) if ($i == "librarystrategy") s = i
+      next
+    }
+    !s || $s == "RNA-Seq" { print $2 "\t" $3 }' "${OUTDIR}/${DATASET}_metadata.tsv" >"${OUTDIR}/${DATASET}_urls_and_md5s.tsv"
 fi
 
 echo "Downloading and verifying files ..."

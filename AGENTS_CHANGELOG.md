@@ -6,6 +6,67 @@ Each entry should record what changed, why, and anything a future agent or
 reviewer would otherwise have to rediscover, such as follow-up work left
 undone or decisions that were deliberately deferred.
 
+## 2026-12-14
+
+### Add single-cell (Cell Ranger) processing with automatic data-type classification
+
+Branch `add-single-cell` adds 8 single-cell BioProjects to `doc/geo_datasets.csv`.
+To process them without a hand-curated type column or overrides file:
+
+- **01**: `*_urls_and_md5s.tsv` now keeps RNA-Seq runs only (`librarystrategy`),
+  so ATAC runs are not downloaded. Existing `*_urls_and_md5s.tsv` files are not
+  regenerated; ATAC FASTQs already downloaded for PRJNA1117459 and PRJNA771425
+  are ignored by later steps and can be deleted.
+- **02**: builds Cell Ranger references in `data/cellranger_refs/<genome>/` from
+  the same GENCODE M37 / v50 FASTA and GTF as the bulk references (gene IDs
+  match across modalities; biotypes filtered with `cellranger mkgtf` as in 10x's
+  builds; readthrough-transcript removal from 10x's 2024-A build was not
+  replicated). Extracts the 10x barcode lists (3' v4 `3M-3pgex-may-2023`, v3
+  `3M-february-2018`, v2 `737K-august-2016`, multiome `737K-arc-v1`) to
+  `data/cellranger_refs/barcodes/`.
+  Resources raised to 16 CPUs / 64G / 12 h on `medium`.
+- **03**: classifies each dataset by matching the first 16 bp of every read file
+  of one RNA-Seq run against the barcode lists: >= 50% match is 10x (ARC list:
+  multiome, else sc), < 5% is bulk, anything between fails. A bulk call fails if
+  SRA's `librarysource` says single cell (unsupported library type). Datasets
+  without FASTQs (BAM-only on SRA, e.g. PRJNA1266076) become `no_fastq`. Writes
+  `<ID>_data_type.txt`; for sc datasets creates `cellranger_fastqs/<sample>/`
+  symlinks named `<sample>_S1_L00N_R{1,2}_001.fastq.gz` (runs of one GSM become
+  lanes). Tested on synthetic data: bulk, 10x v3 with 150 bp R1, multiome,
+  BAM-only, Smart-seq-like, swapped R1/R2 and ambiguous cases.
+- **04**: sc datasets run `cellranger count` per sample (`--include-introns=true`,
+  `--create-bam=false`, `--nosecondary`) into `data/cellranger/<ID>/<sample>/`; bulk
+  datasets run nf-core/rnaseq unchanged; other types exit 0.
+- **05**: transforms metadata for bulk and sc datasets only.
+- **06**: also compiles Cell Ranger `metrics_summary.csv` files into
+  `results/cellranger/cellranger_summary.csv` (new
+  `src/06_compile_cellranger_metrics.py`).
+- Array ranges are `0-31` in every array script. Verifications for 02, 04 and 06
+  were extended; their `.out` baselines must be regenerated.
+- Renamed (with `git mv`) the scripts whose names no longer described them, and
+  their matching verification scripts and `.out` baselines (including
+  `verifications/lasseignelab/`):
+  `02_ref_genome_download` -> `02_prepare_references`,
+  `03_generate_nfcore_rnaseq_samplesheets` -> `03_classify_and_prepare_inputs`,
+  `04_run_nfcore_rnaseq` -> `04_align_datasets`,
+  `06_compile_multiqc_metrics.sh` -> `06_compile_qc_metrics.sh` (the Python
+  script `06_compile_multiqc_metrics.py` keeps its name; it still only compiles
+  MultiQC). The Nextflow work directory in step 04 is still
+  `work/04_run_nfcore_rnaseq/`, since it holds nf-core/rnaseq files only.
+
+Why the classifier uses barcodes: on the current data, SRA labels PRJNA691211 and
+PRJNA771425 (both 10x 3' v3) as plain `TRANSCRIPTOMIC`, and PRJNA984748 and
+PRJNA1266149 (10x) have 101/150 bp R1, so neither the metadata nor a read-length
+cutoff classifies all datasets correctly.
+
+Follow-up: run on Cheaha and confirm the barcode match rates separate
+PRJNA1117459 (expected ARC) from the v3 datasets; confirm PRJNA984748 is 10x
+(GEO does not name the platform). Cell Ranger runs from
+`docker.io/etycksen/cellranger:10.1.0` (chosen over `nfcore/cellranger`, whose
+newest tag, 7.2.0, is from 2024); `11.0.0` is also published there. `config/environments/lasseignelab.sh` does not yet link
+`data/cellranger` or `data/cellranger_refs` to lab storage. README input-data table does not list the
+single-cell datasets yet.
+
 ## 2026-08-27
 
 ### Fix PRJNA428970 metadata transformation
