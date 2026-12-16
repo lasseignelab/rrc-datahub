@@ -6,6 +6,16 @@ Each entry should record what changed, why, and anything a future agent or
 reviewer would otherwise have to rediscover, such as follow-up work left
 undone or decisions that were deliberately deferred.
 
+## 2026-12-16
+
+### Document the Git branch and pull request workflow
+
+Codex adapted the web repository's Git conventions for this pipeline so
+contributors have a shared workflow for feature branches, releases, and urgent
+fixes. `AGENTS.md` now covers branch naming and bases, pull request targets,
+merge-back steps, review expectations, and this repository's CI checks.
+No follow-up work is required.
+
 ## 2026-08-27
 
 ### Fix PRJNA428970 metadata transformation
