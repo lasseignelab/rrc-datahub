@@ -52,6 +52,44 @@ CI runs the same command via `Rscript -e 'testthat::test_dir("tests/testthat", s
 
 MegaLinter runs on every push in CI, covering Python, R, Bash, Perl, and Markdown. Locally, the relevant linters are configured via `.pylintrc`, `.lintr`, and `pyrightconfig.json` (basic mode, no import checking).
 
+## Git conventions
+
+Use `main` for stable releases and `develop` to integrate changes for the next
+release. Use pull requests to merge changes into either branch.
+
+| Branch | Start from | Pull request target | Scope |
+|--------|------------|---------------------|-------|
+| `feature/<short-description>` | `develop` | `develop` | One routine change, including fixes and documentation. |
+| `release/<version>` | `develop` | `main`, then `develop` | Bug fixes for a release being stabilized. |
+| `hotfix/<short-description>` | `main` | `main`, then `develop` | One urgent fix to a published release. |
+
+Use lowercase, hyphen-separated descriptions and include the branch type prefix.
+Use a version such as `release/v0.2.0` for a release branch.
+
+For example, create a feature branch from the current remote `develop` tip:
+
+```bash
+git fetch origin
+git switch --no-track -c feature/update-git-instructions origin/develop
+```
+
+Start release and hotfix branches the same way, using the base in the table.
+After merging a release or hotfix into `main`, open a second pull request from
+the same branch to carry the changes forward. If a release branch is open, send
+the hotfix's second pull request to that branch. If the second pull request has
+conflicts, merge its target branch into the source branch and resolve them there.
+Keep the source branch until both pull requests are merged.
+
+## Pull requests
+
+- Summarize what changed, why, and how you verified it. For pipeline changes,
+  include the affected steps and any verification output changes.
+- Obtain one approval for pull requests into `develop` and two for pull
+  requests into `main`. Follow any additional requirements shown by GitHub.
+- Verify the changes locally with checks suited to the files changed. Before
+  merging, confirm MegaLinter passed for the branch and all applicable CI checks
+  passed. The R test workflow runs on pull requests into `main`.
+
 ## Things to know
 
 - Pipeline scripts are SLURM batch jobs (`#SBATCH` headers). They are not meant to be run interactively on a laptop.
